@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
+from app.services import arrival
 from app.services.common import row_to_dict
 
 router = APIRouter(tags=["设备钟册"])
@@ -42,6 +43,10 @@ def patch_device(device_id: int, body: DevicePatch):
             "UPDATE devices SET local_ms=?, drift_ppm=?, note=? WHERE id=?",
             (local_ms, drift_ppm, note, device_id),
         )
+        if body.local_ms is not None:
+            # 旁路改钟：只重算仍在途的单。终态单（已收口/已回滚）不受改钟影响，
+            # 自动收口单不得因此被打回在途。
+            arrival.reconcile_device_arrivals(conn, device_id)
         return row_to_dict(conn.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone())
 
 

@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / 前端
+node_modules/
+dist/
+.npm-cache/
+
+# 运行时数据与库
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 系统/编辑器
+.DS_Store
+*.swp

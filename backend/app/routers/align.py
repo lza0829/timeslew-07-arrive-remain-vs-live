@@ -1,6 +1,7 @@
 from __future__ import annotations
 from fastapi import APIRouter
 from app.db import db
+from app.services import arrival
 from app.services.common import now_iso, row_to_dict
 
 router = APIRouter(tags=["对读屏"])
@@ -15,6 +16,11 @@ def align_view():
         stamps = [row_to_dict(r) for r in conn.execute("SELECT * FROM write_stamps ORDER BY id DESC LIMIT 20").fetchall()]
         drifts = [row_to_dict(r) for r in conn.execute("SELECT * FROM drift_rows ORDER BY id DESC LIMIT 20").fetchall()]
         bucket = [row_to_dict(r) for r in conn.execute("SELECT * FROM align_bucket ORDER BY id DESC LIMIT 30").fetchall()]
+        events = [row_to_dict(r) for r in conn.execute("SELECT * FROM ticket_events ORDER BY id DESC LIMIT 50").fetchall()]
+        # 读侧派生：到站色/终态/收口痕只从库里口径算，不另立状态
+        for t in tickets:
+            t["到站"] = arrival.is_arrived(t)
+            t["有收口痕"] = arrival.has_close_trace(conn, t["id"])
         # refresh projections
         for d in devices:
             conn.execute(
@@ -28,4 +34,5 @@ def align_view():
             "写戳": stamps,
             "漂移": drifts,
             "投影桶": bucket,
+            "单事件": events,
         }

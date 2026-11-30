@@ -43,6 +43,7 @@ export default function Align() {
   const tickets = data.校时单 || [];
   const stamps = data.写戳 || [];
   const drifts = data.漂移 || [];
+  const events = data.单事件 || [];
 
   return (
     <div>
@@ -151,6 +152,8 @@ export default function Align() {
                   <th>模式</th>
                   <th>目标</th>
                   <th>状态</th>
+                  <th>到站</th>
+                  <th>收口痕</th>
                 </tr>
               </thead>
               <tbody>
@@ -163,6 +166,12 @@ export default function Align() {
                       <span className={t.status === "在途" ? "badge busy" : t.status === "已收口" ? "badge ok" : "badge"}>
                         {t.status}
                       </span>
+                    </td>
+                    <td>
+                      {t.到站 ? <span className="badge ok">到站</span> : <span className="badge">—</span>}
+                    </td>
+                    <td>
+                      {t.有收口痕 ? <span className="badge ok">有痕</span> : <span className="badge">无痕</span>}
                     </td>
                   </tr>
                 ))}
@@ -220,6 +229,44 @@ export default function Align() {
                 </table>
               )}
             </>
+          )}
+        </div>
+
+        <div className="card">
+          <h2>单事件旁读</h2>
+          {events.length === 0 ? (
+            <div className="empty">暂无单事件</div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>单</th>
+                  <th>事件</th>
+                  <th>时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.slice(0, 12).map((e) => (
+                  <tr key={e.id}>
+                    <td className="mono">#{e.ticket_id}</td>
+                    <td>
+                      <span
+                        className={
+                          e.kind === "到站自动收口" || e.kind === "人工收口"
+                            ? "badge ok"
+                            : e.kind === "到站"
+                            ? "badge busy"
+                            : "badge"
+                        }
+                      >
+                        {e.kind}
+                      </span>
+                    </td>
+                    <td className="mono">{e.at}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </div>
       </div>

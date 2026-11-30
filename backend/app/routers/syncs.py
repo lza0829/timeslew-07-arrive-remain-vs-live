@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
+from app.services import arrival
 from app.services.common import now_iso, row_to_dict
 
 router = APIRouter(tags=["校时单"])
@@ -56,6 +57,7 @@ def open_ticket(body: OpenSync):
         )
         tid = cur.lastrowid
         conn.execute("UPDATE devices SET sync_state=? WHERE id=?", ("校时中", body.device_id))
+        arrival.add_event(conn, tid, arrival.EV_OPEN, f"模式={body.mode} 目标={target}")
         conn.execute(
             "INSERT INTO align_bucket(kind, ref_id, projection, at) VALUES (?,?,?,?)",
             ("校时单", tid, f"在途/{body.mode}/目标{target}", now_iso()),
@@ -71,12 +73,22 @@ def close_ticket(ticket_id: int):
             raise HTTPException(404, "校时单不存在")
         if t["status"] != "在途":
             raise HTTPException(409, "校时单不在途")
+        ts = now_iso()
         conn.execute(
             "UPDATE sync_tickets SET status=?, closed_at=? WHERE id=?",
-            ("已收口", now_iso(), ticket_id),
+            ("已收口", ts, ticket_id),
         )
         conn.execute("UPDATE devices SET sync_state=? WHERE id=?", ("空闲", t["device_id"]))
-        return row_to_dict(conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone())
+        # 人工收口是「只亮到站」臂唯一的收口痕来源；到站事件本身不算收口痕
+        arrival.add_event(
+            conn,
+            ticket_id,
+            arrival.EV_MANUAL_CLOSE,
+            "到站人工收口" if t["arrived_at"] else "人工收口（未到站）",
+        )
+        out = row_to_dict(conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone())
+        out["有收口痕"] = arrival.has_close_trace(conn, ticket_id)
+        return out
 
 
 @router.post("/校时单/{ticket_id}/失败回滚")
@@ -92,4 +104,23 @@ def rollback_ticket(ticket_id: int):
             ("已回滚", now_iso(), (t["detail"] or "") + " | 失败回滚", ticket_id),
         )
         conn.execute("UPDATE devices SET sync_state=? WHERE id=?", ("空闲", t["device_id"]))
+        arrival.add_event(conn, ticket_id, arrival.EV_ROLLBACK, "失败回滚，设备回空闲")
         return row_to_dict(conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone())
+
+
+@router.get("/校时单/{ticket_id}/事件")
+def ticket_events(ticket_id: int):
+    with db() as conn:
+        t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
+        if not t:
+            raise HTTPException(404, "校时单不存在")
+        events = arrival.list_events(conn, ticket_id)
+        return {
+            "校时单": row_to_dict(t),
+            "设备": row_to_dict(
+                conn.execute("SELECT * FROM devices WHERE id=?", (t["device_id"],)).fetchone()
+            ),
+            "事件": events,
+            "到站": arrival.is_arrived(t),
+            "有收口痕": arrival.has_close_trace(conn, ticket_id),
+        }

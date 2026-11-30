@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.db import db
+from app.services.arrival import POLICIES
 from app.services.common import row_to_dict
 
 router = APIRouter(tags=["钟规"])
@@ -12,6 +13,7 @@ class RulesPatch(BaseModel):
     step_threshold_ms: int | None = None
     slew_rate_ppm: int | None = None
     stamp_follow: str | None = None
+    arrive_policy: str | None = None
 
 
 @router.get("/钟规")
@@ -30,12 +32,15 @@ def patch_rules(body: RulesPatch):
         step_threshold_ms = body.step_threshold_ms if body.step_threshold_ms is not None else row["step_threshold_ms"]
         slew_rate_ppm = body.slew_rate_ppm if body.slew_rate_ppm is not None else row["slew_rate_ppm"]
         stamp_follow = body.stamp_follow or row["stamp_follow"]
+        arrive_policy = body.arrive_policy or row["arrive_policy"]
         if default_mode not in ("步进", "缓变"):
             raise HTTPException(400, "default_mode 只能是 步进 或 缓变")
         if stamp_follow not in ("跟新钟", "跟旧钟"):
             raise HTTPException(400, "stamp_follow 只能是 跟新钟 或 跟旧钟")
+        if arrive_policy not in POLICIES:
+            raise HTTPException(400, f"arrive_policy 只能是 {' 或 '.join(POLICIES)}")
         conn.execute(
-            "UPDATE clock_rules SET default_mode=?, step_threshold_ms=?, slew_rate_ppm=?, stamp_follow=? WHERE id=1",
-            (default_mode, step_threshold_ms, slew_rate_ppm, stamp_follow),
+            "UPDATE clock_rules SET default_mode=?, step_threshold_ms=?, slew_rate_ppm=?, stamp_follow=?, arrive_policy=? WHERE id=1",
+            (default_mode, step_threshold_ms, slew_rate_ppm, stamp_follow, arrive_policy),
         )
         return row_to_dict(conn.execute("SELECT * FROM clock_rules WHERE id=1").fetchone())

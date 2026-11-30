@@ -1,11 +1,17 @@
 from __future__ import annotations
+import os
 import sqlite3
 from contextlib import contextmanager
-from app.config import DB_PATH
+from app.config import DB_PATH as DEFAULT_DB_PATH
+
+
+def _db_path():
+    # 每次连接时读环境变量，便于测试给不同用例指不同库；生产路径不变
+    return os.environ.get("TIMESLEW_DB", str(DEFAULT_DB_PATH))
 
 
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
+    conn = sqlite3.connect(_db_path(), check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode=WAL")
@@ -17,6 +23,8 @@ def connect() -> sqlite3.Connection:
 def db():
     conn = connect()
     try:
+        # 幂等建表/迁移：每个新库首次连接时自动就绪，生产库不受影响
+        init_schema(conn)
         yield conn
         conn.commit()
     except Exception:
@@ -54,6 +62,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
           locked_offset_ms INTEGER,
           opened_at TEXT NOT NULL,
           closed_at TEXT,
+          arrived_at TEXT,
           detail TEXT,
           FOREIGN KEY(device_id) REFERENCES devices(id),
           FOREIGN KEY(source_id) REFERENCES sources(id)
@@ -74,6 +83,14 @@ def init_schema(conn: sqlite3.Connection) -> None:
           remain_ms INTEGER NOT NULL,
           at TEXT NOT NULL,
           result TEXT NOT NULL,
+          FOREIGN KEY(ticket_id) REFERENCES sync_tickets(id)
+        );
+        CREATE TABLE IF NOT EXISTS ticket_events (
+          id INTEGER PRIMARY KEY,
+          ticket_id INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          at TEXT NOT NULL,
+          detail TEXT,
           FOREIGN KEY(ticket_id) REFERENCES sync_tickets(id)
         );
         CREATE TABLE IF NOT EXISTS write_stamps (
@@ -109,7 +126,19 @@ def init_schema(conn: sqlite3.Connection) -> None:
           default_mode TEXT NOT NULL DEFAULT '缓变',
           step_threshold_ms INTEGER NOT NULL DEFAULT 5000,
           slew_rate_ppm INTEGER NOT NULL DEFAULT 200,
-          stamp_follow TEXT NOT NULL DEFAULT '跟新钟'
+          stamp_follow TEXT NOT NULL DEFAULT '跟新钟',
+          arrive_policy TEXT NOT NULL DEFAULT '只亮到站'
         );
         """
     )
+    _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """老库轻量迁移：只补列/补表，不改终态口径。"""
+    ticket_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sync_tickets)").fetchall()}
+    if "arrived_at" not in ticket_cols:
+        conn.execute("ALTER TABLE sync_tickets ADD COLUMN arrived_at TEXT")
+    rule_cols = {r["name"] for r in conn.execute("PRAGMA table_info(clock_rules)").fetchall()}
+    if "arrive_policy" not in rule_cols:
+        conn.execute("ALTER TABLE clock_rules ADD COLUMN arrive_policy TEXT NOT NULL DEFAULT '只亮到站'")
